@@ -45,16 +45,8 @@
                 ./pnpm-lock.yaml
               ];
             };
-            fetcherVersion = 4;
-            # fetcherVersion 4 produced a different FOD hash natively on aarch64-darwin
-            # (https://github.com/Malix-Labs/Gemini-Web_Sync/actions/runs/52746863224).
-            hash =
-              {
-                x86_64-linux = "sha256-jaBaZMkvu6TmDQm1q5PC22kByxo++V/1u4jpd+dq9Mc=";
-                aarch64-linux = "sha256-jaBaZMkvu6TmDQm1q5PC22kByxo++V/1u4jpd+dq9Mc=";
-                aarch64-darwin = "sha256-moKdDcEOLQfy8QQgT1f4OoCuy/Q3Mf78kUJXciXaz2A=";
-              }
-              .${pkgs.stdenv.hostPlatform.system};
+            fetcherVersion = 5;
+            hash = "sha256-RTyadCtD1WpuzFSQ1cO2USlrv3OkKVgIk/8S8AAmndI=";
           };
 
           gasPackage = pkgs.stdenvNoCC.mkDerivation {
