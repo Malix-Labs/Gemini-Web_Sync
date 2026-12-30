@@ -30,5 +30,96 @@
     inputs@{ flake-parts, template-nix, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [ template-nix.flakeModules.default ];
+
+      perSystem =
+        { config, pkgs, ... }:
+        let
+          packageJson = builtins.fromJSON (builtins.readFile ./package.json);
+
+          pnpmDeps = pkgs.fetchPnpmDeps {
+            pname = "${packageJson.name}-deps";
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./package.json
+                ./pnpm-lock.yaml
+              ];
+            };
+            fetcherVersion = 4;
+            hash = "sha256-jaBaZMkvu6TmDQm1q5PC22kByxo++V/1u4jpd+dq9Mc=";
+          };
+
+          gasPackage = pkgs.stdenvNoCC.mkDerivation {
+            pname = packageJson.name;
+            inherit (packageJson) version;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./appsscript.json
+                ./package.json
+                ./pnpm-lock.yaml
+                ./src
+                ./tests
+                ./tsconfig.json
+                ./vite.config.ts
+              ];
+            };
+            nativeBuildInputs = with pkgs; [
+              nodejs_26
+              pnpm
+              pnpmConfigHook
+            ];
+            inherit pnpmDeps;
+            buildPhase = ''
+              runHook preBuild
+              pnpm run build
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              cp -r dist "$out"
+              runHook postInstall
+            '';
+          };
+
+          notifyGeminiSkills = pkgs.writeShellApplication {
+            name = "notify-gemini-skills";
+            runtimeInputs = with pkgs; [
+              coreutils
+              curl
+              jq
+            ];
+            text = builtins.readFile ./scripts/notify-gemini-skills.bash;
+          };
+        in
+        {
+          packages = {
+            default = gasPackage;
+            notify-gemini-skills = notifyGeminiSkills;
+          };
+
+          checks.check = gasPackage.overrideAttrs {
+            pname = "${packageJson.name}-check";
+            buildPhase = ''
+              runHook preBuild
+              pnpm run check
+              runHook postBuild
+            '';
+            installPhase = ''
+              touch "$out"
+            '';
+          };
+
+          devShells.default = pkgs.mkShell {
+            inputsFrom = [ config.devShells.template ];
+            packages = with pkgs; [
+              nodejs_26
+              pnpm
+              google-clasp
+              git
+              gh
+            ];
+          };
+        };
     };
 }

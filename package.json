@@ -1,0 +1,23 @@
+{
+	"name": "gemini-web-sync",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Event-driven Gemini Web Skills sync reminder (Apps Script Web App + Nix notifier CLI)",
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"check": "tsc && vitest run && vite build",
+		"deploy": "pnpm run build && clasp push",
+		"test": "vitest run",
+		"typecheck": "tsc"
+	},
+	"devDependencies": {
+		"@gas-plugin/unplugin": "https://github.com/Malix-Labs/gas-plugin/releases/download/v0.3.0-patch.1/gas-plugin-unplugin-0.3.0.tgz",
+		"@google/clasp": "^3.4.1",
+		"@types/google-apps-script": "^2.0.14",
+		"typescript": "^7.0.2",
+		"vite": "^8.3.5",
+		"vitest": "^5.1.0"
+	},
+	"packageManager": "pnpm@12.9.0"
+}

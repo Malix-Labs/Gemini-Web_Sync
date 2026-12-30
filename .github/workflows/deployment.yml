@@ -1,0 +1,66 @@
+name: "Deploy Web App"
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: "deploy-webapp"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Malix-Labs/CIX/.github/actions/nix-setup@main
+
+      - name: Run checks
+        run: nix build --no-link .#checks.x86_64-linux.check
+
+      - name: Build Apps Script bundle
+        run: |
+          set -euo pipefail
+          out=$(nix build --no-link --print-out-paths .#default)
+          rm -rf dist
+          mkdir -p dist
+          cp -rL "$out"/. dist/
+          chmod -R u+w dist
+
+      - name: Configure clasp credentials and project
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_SCRIPT_ID: ${{ secrets.CLASP_SCRIPT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$CLASP_SCRIPT_ID" ]; then
+            echo "::error::Missing CLASPRC_JSON or CLASP_SCRIPT_ID secret"
+            exit 1
+          fi
+          printf '%s\n' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+          jq -nc --arg scriptId "$CLASP_SCRIPT_ID" '{scriptId: $scriptId, rootDir: "./dist"}' > .clasp.json
+
+      - name: Push and redeploy Web App
+        env:
+          CLASP_DEPLOYMENT_ID: ${{ secrets.CLASP_DEPLOYMENT_ID }}
+          VERSION_DESC: "${{ github.ref_name }}"
+        run: |
+          set -euo pipefail
+          if [ -z "$CLASP_DEPLOYMENT_ID" ]; then
+            echo "::error::Missing CLASP_DEPLOYMENT_ID secret (required to update live /exec URL)"
+            exit 1
+          fi
+          nix develop --command clasp push --force
+          nix develop --command clasp deploy -i "$CLASP_DEPLOYMENT_ID" -d "$VERSION_DESC"

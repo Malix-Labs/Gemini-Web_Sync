@@ -1,0 +1,39 @@
+name: "Gemini Skills Sync Reminder (Reusable)"
+
+on:
+  workflow_call:
+    inputs:
+      path_prefix:
+        description: "Repository path prefix to include in the reminder task notes"
+        required: true
+        type: string
+    secrets:
+      GEMINI_TASKS_WEBHOOK_URL:
+        required: true
+      GEMINI_TASKS_WEBHOOK_SECRET:
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: "gemini-skills-reminder-${{ github.repository }}"
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: Malix-Labs/CIX/.github/actions/nix-setup@main
+        with:
+          hestia: "false"
+          summarize: "false"
+      - name: Notify Google Tasks via Nix CLI
+        env:
+          WEBHOOK_URL: ${{ secrets.GEMINI_TASKS_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.GEMINI_TASKS_WEBHOOK_SECRET }}
+          REPO_NAME: ${{ github.repository }}
+          PATH_PREFIX: ${{ inputs.path_prefix }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_URL: ${{ github.event.head_commit.url || '' }}
+        run: nix run github:Malix-Labs/Gemini-Web_Sync#notify-gemini-skills

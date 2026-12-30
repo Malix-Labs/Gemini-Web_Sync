@@ -6,3 +6,9 @@ result-*
 .direnv/
 .envrc.local
 .pre-commit-config.yaml
+
+# Node / Build / clasp
+node_modules/
+dist/
+.clasp.json
+.clasprc.json
