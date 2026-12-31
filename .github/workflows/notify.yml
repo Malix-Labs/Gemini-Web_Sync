@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       path_prefix:
-        description: "Repository path prefix to include in the reminder task notes"
+        description: "Repository path prefix that triggers the reminder"
         required: true
         type: string
     secrets:
@@ -35,5 +35,6 @@ jobs:
           REPO_NAME: ${{ github.repository }}
           PATH_PREFIX: ${{ inputs.path_prefix }}
           EVENT_NAME: ${{ github.event_name }}
-          COMMIT_URL: ${{ github.event.head_commit.url || '' }}
+          OLD_SHA: ${{ github.event.before || '' }}
+          NEW_SHA: ${{ github.event.after || github.sha }}
         run: nix run github:Malix-Labs/Gemini-Web_Sync#notify-gemini-skills

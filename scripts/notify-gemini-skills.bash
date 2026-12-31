@@ -7,46 +7,41 @@ set -euo pipefail
 
 PATH_PREFIX="${PATH_PREFIX:-agents/}"
 EVENT_NAME="${EVENT_NAME:-push}"
-COMMIT_URL="${COMMIT_URL:-}"
+OLD_SHA="${OLD_SHA:-}"
+NEW_SHA="${NEW_SHA:-}"
 EVENT_PATH="${GITHUB_EVENT_PATH:-}"
 
 if [ -n "$EVENT_PATH" ] && [ -f "$EVENT_PATH" ]; then
-	files_json=$(jq -c --arg prefix "$PATH_PREFIX" '
-		[
-			(.commits // [])[]
-			| ((.added // []) + (.modified // []) + (.removed // []))[]
-			| select(startswith($prefix))
-		] | unique | sort
-	' "$EVENT_PATH")
-else
-	files_json='[]'
-fi
-
-if [ "$#" -gt 0 ]; then
-	files_json=$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(length > 0)) | unique | sort')
-elif [ "$files_json" = "[]" ]; then
-	if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-		files_json='["(manual test dispatch)"]'
-	elif [ -n "$EVENT_PATH" ] && [ -f "$EVENT_PATH" ]; then
+	if [ -z "$OLD_SHA" ]; then
+		OLD_SHA=$(jq -r '.before // ""' "$EVENT_PATH")
+	fi
+	if [ -z "$NEW_SHA" ]; then
+		NEW_SHA=$(jq -r '.after // ""' "$EVENT_PATH")
+	fi
+	if [ "$EVENT_NAME" = "push" ]; then
 		commit_count=$(jq '(.commits // []) | length' "$EVENT_PATH")
-		if [ "$commit_count" -ge 20 ]; then
-			files_json=$(jq -nc --arg p "$PATH_PREFIX" '["(push exceeded 20 commits; inspect " + $p + ")"]')
-		else
+		match_count=$(jq --arg prefix "$PATH_PREFIX" '
+			[
+				(.commits // [])[]
+				| ((.added // []) + (.modified // []) + (.removed // []))[]
+				| select(startswith($prefix))
+			] | length
+		' "$EVENT_PATH")
+		if [ "$match_count" -eq 0 ] && [ "$commit_count" -lt 20 ]; then
 			echo "No changed files matched prefix '$PATH_PREFIX'; skipping."
 			exit 0
 		fi
-	else
-		echo "No files provided and GITHUB_EVENT_PATH is unset." >&2
-		exit 1
 	fi
 fi
+
+: "${NEW_SHA:?Missing NEW_SHA}"
 
 payload=$(jq -nc \
 	--arg secret "$WEBHOOK_SECRET" \
 	--arg repo "$REPO_NAME" \
-	--argjson files "$files_json" \
-	--arg commitUrl "$COMMIT_URL" \
-	'{secret: $secret, repo: $repo, files: $files, commitUrl: $commitUrl}')
+	--arg oldSha "$OLD_SHA" \
+	--arg newSha "$NEW_SHA" \
+	'{secret: $secret, repo: $repo, oldSha: $oldSha, newSha: $newSha}')
 
 # Omit -X POST and --post302 so curl switches to GET on Apps Script's 302 redirect.
 response=$(curl -fsSL --max-time 30 \

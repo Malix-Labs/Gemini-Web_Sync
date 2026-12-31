@@ -23,7 +23,6 @@ function createGasDeps(): SyncDeps {
 		listTasks: (taskListId, params) => getTasksService().list(taskListId, params),
 		insertTask: (task, taskListId) => getTasksService().insert(task, taskListId),
 		patchTask: (task, taskListId, taskId) => getTasksService().patch(task, taskListId, taskId),
-		nowIso: () => new Date().toISOString(),
 	};
 }
 

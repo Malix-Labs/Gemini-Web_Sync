@@ -1,8 +1,10 @@
 const GEMINI_SKILLS_URL = 'https://gemini.google.com/customize/skills';
-const DEFAULT_TASK_TITLE = 'Sync Gemini Skills';
+const DEFAULT_TASK_TITLE = 'Sync Gemini Web Skills';
 const DEFAULT_TASK_LIST_ID = '@default';
-const MAX_FILES_PER_REQUEST = 50;
 const LOCK_TIMEOUT_MS = 15000;
+const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
+const ZERO_SHA = '0000000000000000000000000000000000000000';
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export interface TaskRecord {
 	id?: string;
@@ -25,6 +27,12 @@ export interface HandlerResponse {
 	detail?: string;
 }
 
+export interface RepoDiffEntry {
+	repo: string;
+	old: string;
+	newSha: string;
+}
+
 export interface SyncDeps {
 	getProperty(key: string): string | null;
 	tryLock(timeoutMs: number): boolean;
@@ -40,7 +48,17 @@ export interface SyncDeps {
 	): TaskListResponse;
 	insertTask(task: { title: string; notes: string }, taskListId: string): TaskRecord;
 	patchTask(task: { notes: string }, taskListId: string, taskId: string): TaskRecord;
-	nowIso(): string;
+}
+
+function normalizeSha(value: unknown): string | null {
+	if (typeof value !== 'string') {
+		return null;
+	}
+	const trimmed = value.trim().toLowerCase();
+	if (!FULL_SHA_RE.test(trimmed)) {
+		return null;
+	}
+	return trimmed;
 }
 
 export function handlePost(rawBody: string | null | undefined, deps: SyncDeps): HandlerResponse {
@@ -69,24 +87,18 @@ export function handlePost(rawBody: string | null | undefined, deps: SyncDeps): 
 	}
 
 	const repo = typeof payload.repo === 'string' ? payload.repo.trim() : '';
-	if (!repo || repo.length > 200) {
+	if (!REPO_RE.test(repo)) {
 		return { ok: false, error: 'invalid_repo' };
 	}
 
-	const rawFiles = Array.isArray(payload.files) ? payload.files : [];
-	const incomingFiles = rawFiles
-		.filter((f): f is string => typeof f === 'string' && f.trim().length > 0 && f.length <= 300)
-		.map((f) => f.trim().replace(/[\r\n]/g, ' '))
-		.slice(0, MAX_FILES_PER_REQUEST);
-
-	if (incomingFiles.length === 0) {
-		return { ok: false, error: 'no_files' };
+	const newSha = normalizeSha(payload.newSha);
+	if (!newSha || newSha === ZERO_SHA) {
+		return { ok: false, error: 'invalid_new_sha' };
 	}
 
-	const commitUrl =
-		typeof payload.commitUrl === 'string' && /^https:\/\/github\.com\//.test(payload.commitUrl)
-			? payload.commitUrl.trim()
-			: '';
+	const rawOld = normalizeSha(payload.oldSha);
+	const incomingOld = rawOld && rawOld !== ZERO_SHA ? rawOld : 'unknown';
+
 	const taskTitle = deps.getProperty('TASK_TITLE') || DEFAULT_TASK_TITLE;
 	const taskListId = deps.getProperty('TASK_LIST_ID') || DEFAULT_TASK_LIST_ID;
 
@@ -96,19 +108,20 @@ export function handlePost(rawBody: string | null | undefined, deps: SyncDeps): 
 
 	try {
 		const existing = findOpenTask(deps, taskListId, taskTitle);
-		const pending = parsePendingEntries(existing?.notes);
-		for (const file of incomingFiles) {
-			pending.add(`${repo}: ${file}`);
-		}
+		const entries = parseRepoEntries(existing?.notes);
+		const previous = entries.get(repo);
+		const old = previous && previous.old !== 'unknown' ? previous.old : incomingOld;
+		entries.set(repo, { repo, old, newSha });
 
-		const notes = buildNotes(Array.from(pending).sort(), commitUrl, deps.nowIso());
+		const sorted = Array.from(entries.values()).sort((a, b) => a.repo.localeCompare(b.repo));
+		const notes = buildNotes(sorted);
 		if (existing && existing.id) {
 			const updated = deps.patchTask({ notes }, taskListId, existing.id);
-			return { ok: true, action: 'updated', taskId: updated.id, count: pending.size };
+			return { ok: true, action: 'updated', taskId: updated.id, count: sorted.length };
 		}
 
 		const created = deps.insertTask({ title: taskTitle, notes }, taskListId);
-		return { ok: true, action: 'created', taskId: created.id, count: pending.size };
+		return { ok: true, action: 'created', taskId: created.id, count: sorted.length };
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);
 		return { ok: false, error: 'tasks_error', detail };
@@ -140,30 +153,33 @@ function findOpenTask(deps: SyncDeps, taskListId: string, title: string): TaskRe
 	return null;
 }
 
-export function parsePendingEntries(notes: string | undefined): Set<string> {
-	const entries = new Set<string>();
+export function parseRepoEntries(notes: string | undefined): Map<string, RepoDiffEntry> {
+	const entries = new Map<string, RepoDiffEntry>();
 	if (!notes) {
 		return entries;
 	}
-	for (const line of notes.split('\n')) {
-		const match = line.match(/^- ([^:\s]+): (.+)$/);
-		if (match) {
-			entries.add(`${match[1]}: ${match[2]}`);
+	const pattern =
+		/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\nold: ([0-9a-f]{40}|unknown)\nnew: ([0-9a-f]{40})$/gm;
+	for (const match of notes.matchAll(pattern)) {
+		const repo = match[1];
+		const old = match[2];
+		const newSha = match[3];
+		if (repo && old && newSha) {
+			entries.set(repo, { repo, old, newSha });
 		}
 	}
 	return entries;
 }
 
-function buildNotes(entries: string[], commitUrl: string, timestamp: string): string {
-	const lines = [
-		'Upload updated skills/instructions in Gemini Web:',
-		GEMINI_SKILLS_URL,
-		'',
-		'Pending changes:',
-		...entries.map((entry) => `- ${entry}`),
-	];
-	lines.push('', commitUrl ? `Last push: ${commitUrl} (${timestamp})` : `Last push: ${timestamp}`);
-	return lines.join('\n');
+function buildNotes(entries: RepoDiffEntry[]): string {
+	const blocks = entries.map((entry) => {
+		const lines = [entry.repo, `old: ${entry.old}`, `new: ${entry.newSha}`];
+		if (entry.old !== 'unknown') {
+			lines.push(`https://github.com/${entry.repo}/compare/${entry.old}...${entry.newSha}`);
+		}
+		return lines.join('\n');
+	});
+	return [GEMINI_SKILLS_URL, ...blocks].join('\n\n');
 }
 
 function secretsEqual(a: unknown, b: string): boolean {
