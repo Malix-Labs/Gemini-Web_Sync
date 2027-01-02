@@ -44,6 +44,7 @@ Non-SemVer Tags are not encouraged (at least not for long-lived purposes) but al
 ### GitHub Releases
 
 For versioned projects, each SemVer Tag on the default branch is published as a GitHub Release with release notes generated from `CHANGELOG.md` via `git-cliff`.
+See [Malix-Labs/CIX](https://github.com/Malix-Labs/CIX#releaseyml) for triggering downstream tag workflows (GitHub App token vs. `released`/`tag` outputs).
 
 ### Deployments
 
